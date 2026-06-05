@@ -72,12 +72,35 @@
       .addTo(window.__emcRangeMap);
   }
 
+  // Compute + render a redundancy suggestion for one lynchpin into redSub.
+  function showRedundancy(g, towns, l, redSub) {
+    redSub.clearLayers();
+    let res;
+    try { res = g.redundancy(towns, l.idx); } catch (e) { console.warn('[emc-range] redundancy failed', e); return; }
+    if (!res || res.empty) {
+      window.postMessage({ src: NS, kind: 'STATUS', text: (res && res.needsChain) ? 'Gap too wide — one town can’t bridge it; needs a chain' : 'No single-town redundancy spot found' }, location.origin);
+      return;
+    }
+    try {
+      const loops = g.unionOutline(res.cells.map(([x, z]) => ({ x, z, r: res.cell })));
+      if (loops) for (const loop of loops) redSub.addLayer(L.polygon(loop.map(([x, z]) => g.w2ll(x, z)),
+        { color: '#2ecc71', weight: 1, opacity: 0.5, fill: true, fillColor: '#2ecc71', fillOpacity: 0.15, pane: NS, interactive: false }));
+    } catch (e) { /* zone shading is optional */ }
+    const b = res.best;
+    redSub.addLayer(g.ring(b.x, b.z, 1500, { color: '#2ecc71', weight: 1.5, opacity: 0.7, dashArray: '5 5', fill: false, pane: NS, interactive: false }));
+    redSub.addLayer(L.circleMarker(g.w2ll(b.x, b.z), { radius: 6, color: '#2ecc71', weight: 2, fill: true, fillColor: '#0b3d23', fillOpacity: 1 })
+      .bindTooltip('Build a town in this green zone to save ' + res.lostCount + ' town' + (res.lostCount > 1 ? 's' : '') + ' · verify terrain/claims in-game'));
+    window.postMessage({ src: NS, kind: 'STATUS', text: 'Redundancy: build in the green zone to save ' + res.lostCount + ' town' + (res.lostCount > 1 ? 's' : '') + ' (verify terrain/claims)' }, location.origin);
+  }
+
   // Chain-risk view: faint base reach + lynchpin/vulnerable/orphan markers.
   function drawRisk(g, towns) {
     const risk = g.chainRisk(towns);
     const group = L.layerGroup();
     const hoverSub = L.layerGroup();
+    const redSub = L.layerGroup();
     group.addLayer(hoverSub);
+    group.addLayer(redSub);
     const sev = c => c >= 4 ? '#ff4d4f' : c >= 2 ? '#ff8c00' : '#f5a524';
     const lynchIdx = new Set(risk.lynch.map(l => l.idx));
 
@@ -107,7 +130,7 @@
       const col = sev(l.count);
       const a = g.w2ll(t.x, t.z);
       const m = L.circleMarker(a, { radius: 5 + Math.min(l.count, 8), color: col, weight: 2, fill: true, fillColor: col, fillOpacity: 0.85 })
-        .bindTooltip('Lynchpin: ' + (t.name || 'town') + ' — holds ' + l.count + ' town' + (l.count > 1 ? 's' : ''));
+        .bindTooltip('Lynchpin: ' + (t.name || 'town') + ' — holds ' + l.count + ' town' + (l.count > 1 ? 's' : '') + ' · click for redundancy zone');
       m.on('mouseover', () => {
         hoverSub.clearLayers();
         for (const li of l.lost) {
@@ -117,6 +140,7 @@
         }
       });
       m.on('mouseout', () => hoverSub.clearLayers());
+      m.on('click', () => showRedundancy(g, towns, l, redSub));
       group.addLayer(m);
     }
     const c = towns[risk.cap];

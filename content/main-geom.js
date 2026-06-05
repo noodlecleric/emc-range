@@ -142,13 +142,11 @@
   // within 5000, each member covers within 1500). Removing a town and recomputing
   // reachability reveals which towns would cascade-fall with it.
   // Returns { cap, orphans:[i], lynch:[{idx,lost:[i],count}], vulnerable:[i] }.
-  function chainRisk(towns) {
+  function buildGraph(towns) {
     const n = towns.length;
     let cap = towns.findIndex(t => t.isCapital);
     if (cap < 0) cap = 0;
     const rad = i => (i === cap || towns[i].isCapital) ? 5000 : 1500;
-
-    // covers[i] = towns whose home block lies within i's reach radius
     const covers = Array.from({ length: n }, () => []);
     for (let i = 0; i < n; i++) {
       const r2 = rad(i) * rad(i), xi = towns[i].x, zi = towns[i].z;
@@ -158,34 +156,97 @@
         if (dx * dx + dz * dz <= r2) covers[i].push(j);
       }
     }
-    const reach = (excl) => {
-      const seen = new Array(n).fill(false);
-      if (excl === cap) return seen;
-      seen[cap] = true;
-      const stack = [cap];
-      while (stack.length) {
-        const u = stack.pop();
-        for (const v of covers[u]) if (v !== excl && !seen[v]) { seen[v] = true; stack.push(v); }
-      }
-      return seen;
-    };
+    return { n, cap, rad, covers };
+  }
+  function reachSet(G, excl) {
+    const seen = new Array(G.n).fill(false);
+    if (excl === G.cap) return seen;
+    seen[G.cap] = true;
+    const stack = [G.cap];
+    while (stack.length) { const u = stack.pop(); for (const v of G.covers[u]) if (v !== excl && !seen[v]) { seen[v] = true; stack.push(v); } }
+    return seen;
+  }
 
-    const base = reach(-1);
+  function chainRisk(towns) {
+    const G = buildGraph(towns);
+    const base = reachSet(G, -1);
     const orphans = [];
-    for (let i = 0; i < n; i++) if (i !== cap && !base[i]) orphans.push(i);
-
+    for (let i = 0; i < G.n; i++) if (i !== G.cap && !base[i]) orphans.push(i);
     const lynch = [];
     const vulnerable = new Set();
-    for (let t = 0; t < n; t++) {
-      if (t === cap || !base[t]) continue;
-      const r = reach(t);
+    for (let t = 0; t < G.n; t++) {
+      if (t === G.cap || !base[t]) continue;
+      const r = reachSet(G, t);
       const lost = [];
-      for (let i = 0; i < n; i++) if (i !== t && base[i] && !r[i]) lost.push(i);
+      for (let i = 0; i < G.n; i++) if (i !== t && base[i] && !r[i]) lost.push(i);
       if (lost.length) { lynch.push({ idx: t, lost, count: lost.length }); lost.forEach(i => vulnerable.add(i)); }
     }
     lynch.sort((a, b) => b.count - a.count);
-    return { cap, orphans, lynch, vulnerable: [...vulnerable] };
+    return { cap: G.cap, orphans, lynch, vulnerable: [...vulnerable] };
   }
 
-  window.__emcRange = { K, ACCENT, w2ll, ring, looksSane, transformLooksValid, unionOutline, chainRisk };
+  // Suggest where to found ONE redundancy town so lynchpin L stops being a single
+  // point of failure. Geometric candidate generation, then CONFIRM by re-running
+  // chainRisk with a synthetic town added (the geometry only proposes).
+  function redundancy(towns, L) {
+    const G = buildGraph(towns);
+    if (L === G.cap) return { empty: true };
+    const base = reachSet(G, -1);
+    const M = reachSet(G, L);                         // reach WITHOUT the lynchpin
+    const C = [];
+    for (let i = 0; i < G.n; i++) if (i !== L && base[i] && !M[i]) C.push(i);
+    if (!C.length) return { empty: true };
+
+    let roots = C.filter(t => {
+      const dx = towns[t].x - towns[L].x, dz = towns[t].z - towns[L].z;
+      return dx * dx + dz * dz <= 1500 * 1500;        // orphans the lynchpin directly held
+    });
+    if (!roots.length) roots = C.slice();
+
+    const Mmembers = [];
+    for (let i = 0; i < G.n; i++) if (M[i]) Mmembers.push(i);
+    const coveredByM = (px, pz) => {
+      for (const j of Mmembers) {
+        const r = (j === G.cap) ? 5000 : 1500;
+        const dx = towns[j].x - px, dz = towns[j].z - pz;
+        if (dx * dx + dz * dz <= r * r) return true;
+      }
+      return false;
+    };
+    const MTD2 = 100 * 100;                            // keep clear of existing town home blocks
+    const tooClose = (px, pz) => {
+      for (let i = 0; i < G.n; i++) { const dx = towns[i].x - px, dz = towns[i].z - pz; if (dx * dx + dz * dz < MTD2) return true; }
+      return false;
+    };
+
+    let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity;
+    for (const r of roots) { minX = Math.min(minX, towns[r].x - 1500); maxX = Math.max(maxX, towns[r].x + 1500); minZ = Math.min(minZ, towns[r].z - 1500); maxZ = Math.max(maxZ, towns[r].z + 1500); }
+    const cell = 160;
+    const cells = [], scored = [];
+    for (let x = minX; x <= maxX; x += cell) {
+      for (let z = minZ; z <= maxZ; z += cell) {
+        let cov = 0;
+        for (const r of roots) { const dx = towns[r].x - x, dz = towns[r].z - z; if (dx * dx + dz * dz <= 1500 * 1500) cov++; }
+        if (!cov || !coveredByM(x, z) || tooClose(x, z)) continue;
+        let depth = -Infinity;
+        for (const j of Mmembers) { const r = (j === G.cap) ? 5000 : 1500; const dx = towns[j].x - x, dz = towns[j].z - z; const d = r - Math.sqrt(dx * dx + dz * dz); if (d > depth) depth = d; }
+        cells.push([x, z]);
+        scored.push({ x, z, cov, depth });
+      }
+    }
+    if (!scored.length) return { empty: true, needsChain: true, lostCount: C.length };
+
+    scored.sort((a, b) => b.cov - a.cov || b.depth - a.depth);
+    let best = null;
+    for (let i = 0; i < Math.min(scored.length, 15); i++) {
+      const s = scored[i];
+      const after = chainRisk(towns.concat([{ x: s.x, z: s.z, isCapital: false, name: '(proposed)' }]));
+      const still = after.lynch.find(l => l.idx === L);
+      if (!still || still.count < C.length) { best = s; break; }
+    }
+    if (!best) best = scored[0];                       // geometric best, not fully confirmed
+    return { cells, best, cell, lostCount: C.length };
+  }
+
+  window.__emcRange = { K, ACCENT, w2ll, ring, looksSane, transformLooksValid, unionOutline, chainRisk, redundancy };
 })();

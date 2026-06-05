@@ -5,7 +5,7 @@
 (() => {
   const NS = 'emc-range';
   const API = 'https://api.earthmc.net/v4';
-  const GRAY = '#d0d7de';                 // fixed default overlay colour
+  const GRAY = '#d0d7de';                 // fixed default overlay color
   const TTL = 60 * 60 * 1000;             // 1h for resolved nation coords
   const NATIONS_TTL = 24 * 60 * 60 * 1000; // 24h for the full nations list
 

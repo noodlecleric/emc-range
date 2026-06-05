@@ -158,7 +158,7 @@
         '</div>' +
         '<label class="emcr-chk"><input type="checkbox" class="emcr-union"> Union outline</label>' +
         '<label class="emcr-chk"><input type="checkbox" class="emcr-risk"> Chain risk (lynchpins)</label>' +
-        '<label class="emcr-chk"><input type="checkbox" class="emcr-color"> Nation colour</label>' +
+        '<label class="emcr-chk"><input type="checkbox" class="emcr-color"> Nation color</label>' +
         '<div class="emcr-row"><button type="button" class="emcr-show">Show</button><button type="button" class="emcr-hide">Hide</button></div>' +
         '<div class="emcr-status"></div>' +
         '</div>';
