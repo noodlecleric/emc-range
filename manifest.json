@@ -1,0 +1,36 @@
+{
+  "manifest_version": 3,
+  "name": "EMC Range",
+  "version": "1.0.0",
+  "description": "Overlays a nation's claim range onto the EarthMC live map.",
+  "minimum_chrome_version": "111",
+  "icons": {
+    "16": "icons/icon16.png",
+    "32": "icons/icon32.png",
+    "48": "icons/icon48.png",
+    "128": "icons/icon128.png"
+  },
+  "action": {
+    "default_title": "EMC Range",
+    "default_popup": "popup/popup.html",
+    "default_icon": {
+      "16": "icons/icon16.png",
+      "32": "icons/icon32.png"
+    }
+  },
+  "host_permissions": ["https://api.earthmc.net/*"],
+  "content_scripts": [
+    {
+      "matches": ["https://map.earthmc.net/*"],
+      "run_at": "document_start",
+      "world": "MAIN",
+      "js": ["content/main-capture.js", "content/main-geom.js", "content/main-draw.js"]
+    },
+    {
+      "matches": ["https://map.earthmc.net/*"],
+      "run_at": "document_start",
+      "world": "ISOLATED",
+      "js": ["content/iso-bridge.js"]
+    }
+  ]
+}
