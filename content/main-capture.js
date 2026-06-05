@@ -1,26 +1,41 @@
 // EMC Range — MAIN world, document_start.
-// Captures the page's live Leaflet map instance. The map isn't on `window`
-// (bundled SPA), so we wrap Leaflet's event dispatcher and grab the map the
-// first time it fires any event during init. We arm this the instant `window.L`
-// is assigned (before the page constructs its map).
+// Captures the page's live Leaflet map. The map isn't on `window` (bundled SPA),
+// so we hook L.Map's init (fires for every map construction, so a soft re-init of
+// the SPA re-captures) and null the ref when a map unloads. A fire() wrapper is a
+// safety net in case a map already existed before we armed.
 
 (() => {
-  function arm(L) {
-    if (!L || !L.Evented || arm.done) return;
-    arm.done = true;
-    const orig = L.Evented.prototype.fire;
-    L.Evented.prototype.fire = function (type, data, propagate) {
-      if (!window.__emcRangeMap && this instanceof L.Map) {
-        window.__emcRangeMap = this;
-        L.Evented.prototype.fire = orig; // restore, no lasting overhead
-        window.dispatchEvent(new CustomEvent('emc-range:map-ready'));
-        console.log('[emc-range] map captured');
-      }
-      return orig.call(this, type, data, propagate);
-    };
+  function setMap(map) {
+    window.__emcRangeMap = map;
+    window.dispatchEvent(new CustomEvent('emc-range:map-ready'));
+    try {
+      map.on('unload remove', () => { if (window.__emcRangeMap === map) window.__emcRangeMap = null; });
+    } catch (e) {}
   }
 
-  if (window.L && window.L.Evented) { arm(window.L); return; }
+  function arm(L) {
+    if (!L || !L.Map || arm.done) return;
+    arm.done = true;
+
+    try {
+      L.Map.addInitHook(function () { setMap(this); console.log('[emc-range] map captured (initHook)'); });
+    } catch (e) { console.warn('[emc-range] addInitHook failed', e); }
+
+    // Safety net: if a map was constructed before our hook, grab it on its next event.
+    try {
+      const orig = L.Evented.prototype.fire;
+      L.Evented.prototype.fire = function (type, data, propagate) {
+        if (!window.__emcRangeMap && this instanceof L.Map) {
+          L.Evented.prototype.fire = orig; // restore once
+          setMap(this);
+          console.log('[emc-range] map captured (fire fallback)');
+        }
+        return orig.call(this, type, data, propagate);
+      };
+    } catch (e) {}
+  }
+
+  if (window.L && window.L.Map) { arm(window.L); return; }
 
   let _L = window.L;
   try {
@@ -29,8 +44,7 @@
       get() { return _L; },
       set(v) {
         _L = v;
-        if (v && v.Evented) {
-          // restore a normal data property, then arm
+        if (v && v.Map) {
           try { Object.defineProperty(window, 'L', { value: v, writable: true, configurable: true }); } catch (e) {}
           arm(v);
         }
